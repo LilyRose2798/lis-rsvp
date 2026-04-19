@@ -1,0 +1,331 @@
+import "go:bufio"
+import "go:charm.land/bubbles/v2/help"
+import "go:charm.land/bubbles/v2/key"
+import "go:charm.land/bubbletea/v2"
+import "go:charm.land/lipgloss/v2"
+import "go:fmt"
+import "go:github.com/charmbracelet/ultraviolet"
+import "go:io"
+import "go:os"
+import "go:strconv"
+import "go:strings"
+import "go:time"
+
+struct Keys {
+  play: key.Binding,
+  speed: key.Binding,
+  context: key.Binding,
+  step: key.Binding,
+  quit: key.Binding,
+}
+
+struct Model {
+  keys: Keys,
+  help: help.Model,
+  width: int,
+  height: int,
+  text: string,
+  start_idxs: Slice<int>,
+  end_idxs: Slice<int>,
+  toast: string,
+  playing: bool,
+  pause: int,
+  speed: int,
+  context: int,
+  position: int,
+}
+
+struct NextWordMsg {}
+
+struct NoOp {}
+
+fn min(a: int, b: int) -> int {
+  if a < b { a } else { b }
+}
+
+impl Model {
+  fn tick_next_word(self: Model) -> tea.Cmd {
+    tea.Tick(
+      (60000000000 / self.speed) as time.Duration,
+      |_: time.Time| -> tea.Msg {
+        NextWordMsg {}
+      },
+    )
+  }
+
+  fn Init(self: Model) -> tea.Cmd {
+    || NoOp {}
+  }
+
+  fn Update(self: Model, msg: tea.Msg) -> (tea.Model, tea.Cmd) {
+    match msg {
+      tea.WindowSizeMsg { Width: width, Height: height } => (
+        Model { width, height, ..self },
+        || NoOp {},
+      ),
+      tea.KeyPressMsg { .. } => {
+        // TODO: convert following from Go to lisette
+        // switch {
+        // case key.Matches(msg, m.keys.play):
+        //   m.playing = !m.playing
+        //   if m.playing {
+        //     if m.position+1 >= len(m.startIdxs) {
+        //       m.position = 0
+        //     }
+        //     cmd = m.tickNextWord()
+        //   }
+        // case key.Matches(msg, m.keys.speed):
+        //   switch msg.String() {
+        //   case "-":
+        //     if m.speed > 50 {
+        //       m.speed -= 50
+        //     }
+        //   case "_":
+        //     if m.speed > 5 {
+        //       m.speed -= 5
+        //     }
+        //   case "+":
+        //     m.speed += 5
+        //   case "=":
+        //     m.speed += 50
+        //   }
+        // case key.Matches(msg, m.keys.context):
+        //   switch msg.String() {
+        //   case "[":
+        //     if m.context > 0 {
+        //       m.context--
+        //     }
+        //   case "]":
+        //     if m.context < 10 {
+        //       m.context++
+        //     }
+        //   }
+        // case key.Matches(msg, m.keys.step):
+        //   switch msg.String() {
+        //   case "left":
+        //     m.playing = false
+        //     if m.position > 0 {
+        //       m.position--
+        //     }
+        //   case "right":
+        //     m.playing = false
+        //     if m.position+1 < len(m.startIdxs) {
+        //       m.position++
+        //     }
+        //   }
+        // case key.Matches(msg, m.keys.quit):
+        //   cmd = tea.Quit
+        // }
+        (Model { ..self }, || NoOp {})
+      },
+      NextWordMsg {} if self.playing => {
+        if self.position + 1 < self.start_idxs.length() {
+          let model = if self.pause > 0 {
+            Model { pause: self.pause - 1, ..self }
+          } else {
+            let position = self.position + 1
+            let pause = match strings.TrimSpace(
+              self.text[self.end_idxs[position]..],
+            )[0..] {
+              "," | "-" | ":" => 1,
+              ";" => 2,
+              "." => 3,
+              _ => 0,
+            }
+            Model { position, pause, ..self }
+          }
+          (model, self.tick_next_word())
+        } else {
+          (Model { playing: false, ..self }, || NoOp {})
+        }
+      },
+    }
+  }
+
+  fn View(self: Model) -> tea.View {
+    if self.width == 0 || self.height == 0 { return tea.NewView("") }
+
+    let playing_text = match self.playing {
+      true => "playing",
+      false => "paused",
+    }
+    let status = strings.Join(
+      [
+        playing_text,
+        strconv.Itoa(self.speed) + "wpm",
+        "+" + strconv.Itoa(self.context),
+        "[" + strconv.Itoa(self.position + 1) + "/" +
+        strconv.Itoa(self.start_idxs.length()) +
+        "]",
+      ],
+      " ",
+    )
+    let header = lipgloss
+      .NewStyle()
+      .Align(lipgloss.Center)
+      .Width(self.width)
+      .Render(status)
+
+    let toast = lipgloss
+      .NewStyle()
+      .Align(lipgloss.Center)
+      .Width(self.width)
+      .Render(self.toast)
+
+    let help = lipgloss
+      .NewStyle()
+      .Align(lipgloss.Center)
+      .Width(self.width)
+      .Render(help
+        .New()
+        .ShortHelpView([
+          self.keys.play,
+          self.keys.speed,
+          self.keys.context,
+          self.keys.step,
+          self.keys.quit,
+        ]))
+
+    let start_idx = self.start_idxs[self.position]
+    let end_idx = self.end_idxs[self.position]
+    let word = self.text[start_idx..end_idx]
+    let half_width = self.width / 2
+    let middle_idx = min((end_idx - start_idx - 1) / 2, half_width)
+    let raw_start_ctx = match self.context <= 0 {
+      true => self.text[..start_idx],
+      false => self.text[self.start_idxs[self.position - self.context]..start_idx],
+    }
+    let raw_start_padding = half_width - middle_idx
+    let start_ctx = match raw_start_ctx.length() > raw_start_padding {
+      true => raw_start_ctx[-(raw_start_padding - raw_start_ctx.length())..],
+      false => raw_start_ctx,
+    }
+    let start_padding = raw_start_padding - start_ctx.length()
+    let end_pos = self.position + self.context + 1
+    let end_ctx = match end_pos >= self.start_idxs.length() {
+      true => self.text[end_idx..],
+      false => self.text[end_idx..self.start_idxs[end_pos]],
+    }
+    let border_start = strings.Repeat("─", half_width)
+    let border_end = strings.Repeat("─", self.width - half_width - 1)
+    let text = border_start + "┬" + border_end + "\n" +
+    strings.Repeat(" ", start_padding) +
+    lipgloss.NewStyle().Faint(true).Render(start_ctx) +
+    lipgloss.StyleRunes(
+      word,
+      [middle_idx],
+      lipgloss.NewStyle().Foreground(lipgloss.Color("#d6387a")),
+      lipgloss.NewStyle(),
+    ) +
+    lipgloss.NewStyle().Faint(true).Render(end_ctx) +
+    "\n" +
+    border_start +
+    "┴" +
+    border_end
+    let content = lipgloss
+      .NewStyle()
+      .Height(
+        self.height - lipgloss.Height(header) - lipgloss.Height(toast) -
+        lipgloss.Height(help),
+      )
+      .AlignVertical(lipgloss.Center)
+      .Render(text)
+
+    let mut v = tea.NewView(lipgloss.JoinVertical(
+      lipgloss.Top,
+      header,
+      content,
+      toast,
+      help,
+    ))
+    v.WindowTitle = "rsvp"
+    v.AltScreen = true
+    v
+  }
+}
+
+fn main() {
+  let stat = match os.Stdin.Stat() {
+    Ok(stat) => stat,
+    Err(_) => panic("Unable to get stdin"),
+  }
+  if stat.Size() == 0 {
+    fmt.Println("Try piping in some text")
+    os.Exit(1)
+  }
+  let reader = bufio.NewReader(os.Stdin)
+  let mut b = strings.Builder {}
+  let mut start_idxs: Slice<int> = []
+  let mut end_idxs: Slice<int> = []
+  let mut cur_idx = 0
+  let mut is_in_word = false
+  while true {
+    let r: int32 = match reader.ReadRune() {
+      Ok((10, _)) => 32,
+      Ok((r, _)) if r < 32 => continue,
+      Ok((r, _)) => r,
+      Err(err) if err == io.EOF => break,
+      Err(_) => panic("Failed to read from stdio"),
+    }
+    let is_word_char = (r > 47 && r < 58) || (r > 64 && r < 91) ||
+    (r > 96 && r < 123) ||
+    r == 34 ||
+    r == 39 ||
+    r == 45 ||
+    r == 95
+    if !is_in_word && is_word_char {
+      start_idxs = start_idxs.append(cur_idx)
+      is_in_word = true
+    } else if is_in_word && !is_word_char {
+      end_idxs = end_idxs.append(cur_idx)
+      is_in_word = false
+    }
+    match b.WriteRune(r) {
+      Ok(_) => (),
+      Err(_) => panic("Failed to read from stdio"),
+    }
+    cur_idx += 1
+  }
+  if is_in_word { end_idxs = end_idxs.append(cur_idx) }
+  let keys = Keys { 
+    play: key.NewBinding(
+      key.WithKeys("p", "space"),
+      key.WithHelp("p", "toggle playing"),
+    ),
+    speed: key.NewBinding(
+      key.WithKeys("+", "=", "-", "_"),
+      key.WithHelp("+|-", "change speed"),
+    ),
+    context: key.NewBinding(
+      key.WithKeys("[", "]"),
+      key.WithHelp("[|]", "change context"),
+    ),
+    step: key.NewBinding(
+      key.WithKeys("left", "right"),
+      key.WithHelp("←|→", "change word"),
+    ),
+    quit: key.NewBinding(
+      key.WithKeys("q", "esc", "ctrl+c"),
+      key.WithHelp("q", "quit"),
+    ),
+  }
+  let model = Model { 
+    keys,
+    help: help.New(),
+    width: 0,
+    height: 0,
+    text: b.String(),
+    start_idxs,
+    end_idxs,
+    toast: "",
+    playing: false,
+    pause: 0,
+    speed: 300,
+    context: 0,
+    position: 0,
+  }
+  if let Err(err) = tea.NewProgram(model).Run() {
+    fmt.Println(err)
+    os.Exit(1)
+  }
+}
