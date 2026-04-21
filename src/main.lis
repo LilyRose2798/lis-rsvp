@@ -4,7 +4,6 @@ import "go:charm.land/bubbles/v2/key"
 import "go:charm.land/bubbletea/v2"
 import "go:charm.land/lipgloss/v2"
 import "go:fmt"
-import "go:github.com/charmbracelet/ultraviolet"
 import "go:io"
 import "go:os"
 import "go:strconv"
@@ -37,10 +36,19 @@ struct Model {
 
 struct NextWordMsg {}
 
-struct NoOp {}
-
 fn min(a: int, b: int) -> int {
   if a < b { a } else { b }
+}
+
+fn max(a: int, b: int) -> int {
+  if a > b { a } else { b }
+}
+
+fn unwrap_panic<A, E>(result: Result<A, E>) -> A {
+  match result {
+    Ok(a) => a,
+    Err(e) => panic(e),
+  }
 }
 
 impl Model {
@@ -53,70 +61,59 @@ impl Model {
     )
   }
 
-  fn Init(self: Model) -> tea.Cmd {
-    || NoOp {}
+  fn Init(self: Model) -> Option<tea.Cmd> {
+    None
   }
 
-  fn Update(self: Model, msg: tea.Msg) -> (tea.Model, tea.Cmd) {
+  fn Update(self: Model, msg: tea.Msg) -> (tea.Model, Option<tea.Cmd>) {
     match msg {
       tea.WindowSizeMsg { Width: width, Height: height } => (
         Model { width, height, ..self },
-        || NoOp {},
+        None,
       ),
       tea.KeyPressMsg { .. } => {
-        // TODO: convert following from Go to lisette
-        // switch {
-        // case key.Matches(msg, m.keys.play):
-        //   m.playing = !m.playing
-        //   if m.playing {
-        //     if m.position+1 >= len(m.startIdxs) {
-        //       m.position = 0
-        //     }
-        //     cmd = m.tickNextWord()
-        //   }
-        // case key.Matches(msg, m.keys.speed):
-        //   switch msg.String() {
-        //   case "-":
-        //     if m.speed > 50 {
-        //       m.speed -= 50
-        //     }
-        //   case "_":
-        //     if m.speed > 5 {
-        //       m.speed -= 5
-        //     }
-        //   case "+":
-        //     m.speed += 5
-        //   case "=":
-        //     m.speed += 50
-        //   }
-        // case key.Matches(msg, m.keys.context):
-        //   switch msg.String() {
-        //   case "[":
-        //     if m.context > 0 {
-        //       m.context--
-        //     }
-        //   case "]":
-        //     if m.context < 10 {
-        //       m.context++
-        //     }
-        //   }
-        // case key.Matches(msg, m.keys.step):
-        //   switch msg.String() {
-        //   case "left":
-        //     m.playing = false
-        //     if m.position > 0 {
-        //       m.position--
-        //     }
-        //   case "right":
-        //     m.playing = false
-        //     if m.position+1 < len(m.startIdxs) {
-        //       m.position++
-        //     }
-        //   }
-        // case key.Matches(msg, m.keys.quit):
-        //   cmd = tea.Quit
-        // }
-        (Model { ..self }, || NoOp {})
+        let key_msg: tea.KeyPressMsg = unwrap_panic(assert_type(msg).ok_or(
+          "Failed assert for tea.KeyPressMsg",
+        ))
+        let key_string = key_msg.String()
+        if self.keys.play.Keys().contains(key_string) {
+          let playing = !self.playing
+          let is_at_end = self.position + 1 >= self.start_idxs.length()
+          let position = if playing && is_at_end { 0 } else { self.position }
+          let cmd = if playing { Some(self.tick_next_word()) } else { None }
+          (Model { playing, position, ..self }, cmd)
+        } else if self.keys.speed.Keys().contains(key_string) {
+          let speed_diff = match key_string {
+            "-" if self.speed > 50 => -50,
+            "_" if self.speed > 5 => -5,
+            "+" => 5,
+            "=" => 50,
+            _ => 0,
+          }
+          let speed = self.speed + speed_diff
+          (Model { speed, ..self }, None)
+        } else if self.keys.context.Keys().contains(key_string) {
+          let context_diff = match key_string {
+            "[" if self.context > 0 => -1,
+            "]" => 1,
+            _ => 0,
+          }
+          let context = self.context + context_diff
+          (Model { context, ..self }, None)
+        } else if self.keys.step.Keys().contains(key_string) {
+          let playing = false
+          let position_diff = match key_string {
+            "left" if self.position > 0 => -1,
+            "right" if self.position + 1 < self.start_idxs.length() => 1,
+            _ => 0,
+          }
+          let position = self.position + position_diff
+          (Model { playing, position, ..self }, None)
+        } else if self.keys.quit.Keys().contains(key_string) {
+          (self, Some(tea.Quit))
+        } else {
+          (self, None)
+        }
       },
       NextWordMsg {} if self.playing => {
         if self.position + 1 < self.start_idxs.length() {
@@ -134,21 +131,19 @@ impl Model {
             }
             Model { position, pause, ..self }
           }
-          (model, self.tick_next_word())
+          (model, Some(self.tick_next_word()))
         } else {
-          (Model { playing: false, ..self }, || NoOp {})
+          (Model { playing: false, ..self }, None)
         }
       },
+      _ => (self, None),
     }
   }
 
   fn View(self: Model) -> tea.View {
     if self.width == 0 || self.height == 0 { return tea.NewView("") }
 
-    let playing_text = match self.playing {
-      true => "playing",
-      false => "paused",
-    }
+    let playing_text = if self.playing { "playing" } else { "paused" }
     let status = strings.Join(
       [
         playing_text,
@@ -191,20 +186,23 @@ impl Model {
     let word = self.text[start_idx..end_idx]
     let half_width = self.width / 2
     let middle_idx = min((end_idx - start_idx - 1) / 2, half_width)
-    let raw_start_ctx = match self.context <= 0 {
-      true => self.text[..start_idx],
-      false => self.text[self.start_idxs[self.position - self.context]..start_idx],
+    let raw_start_ctx = if self.context > 0 {
+      self.text[self.start_idxs[max(0, self.position - self.context)]..start_idx]
+    } else {
+      ""
     }
     let raw_start_padding = half_width - middle_idx
-    let start_ctx = match raw_start_ctx.length() > raw_start_padding {
-      true => raw_start_ctx[-(raw_start_padding - raw_start_ctx.length())..],
-      false => raw_start_ctx,
+    let start_ctx = if raw_start_ctx.length() > raw_start_padding {
+      raw_start_ctx[-(raw_start_padding - raw_start_ctx.length())..]
+    } else {
+      raw_start_ctx
     }
     let start_padding = raw_start_padding - start_ctx.length()
     let end_pos = self.position + self.context + 1
-    let end_ctx = match end_pos >= self.start_idxs.length() {
-      true => self.text[end_idx..],
-      false => self.text[end_idx..self.start_idxs[end_pos]],
+    let end_ctx = if end_pos >= self.start_idxs.length() {
+      self.text[end_idx..]
+    } else {
+      self.text[end_idx..self.start_idxs[end_pos]]
     }
     let border_start = strings.Repeat("─", half_width)
     let border_end = strings.Repeat("─", self.width - half_width - 1)
@@ -245,11 +243,8 @@ impl Model {
 }
 
 fn main() {
-  let stat = match os.Stdin.Stat() {
-    Ok(stat) => stat,
-    Err(_) => panic("Unable to get stdin"),
-  }
-  if stat.Size() == 0 {
+  let stat = unwrap_panic(os.Stdin.Stat())
+  if stat.Mode().Type() != os.ModeNamedPipe && stat.Size() == 0 {
     fmt.Println("Try piping in some text")
     os.Exit(1)
   }
