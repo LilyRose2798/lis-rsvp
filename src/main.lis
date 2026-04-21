@@ -44,13 +44,6 @@ fn max(a: int, b: int) -> int {
   if a > b { a } else { b }
 }
 
-fn unwrap_panic<A, E>(result: Result<A, E>) -> A {
-  match result {
-    Ok(a) => a,
-    Err(e) => panic(e),
-  }
-}
-
 impl Model {
   fn tick_next_word(self: Model) -> tea.Cmd {
     tea.Tick(
@@ -255,7 +248,10 @@ impl Model {
 }
 
 fn main() {
-  let stat = unwrap_panic(os.Stdin.Stat())
+  let stat = match os.Stdin.Stat() {
+    Ok(stat) => stat,
+    Err(err) => panic(err),
+  }
   if stat.Mode().Type() != os.ModeNamedPipe && stat.Size() == 0 {
     fmt.Println("Try piping in some text")
     os.Exit(1)
@@ -331,5 +327,5 @@ fn main() {
     context: 0,
     position: 0,
   }
-  let _ = unwrap_panic(tea.NewProgram(model).Run())
+  if let Err(err) = tea.NewProgram(model).Run() { panic(err) }
 }
