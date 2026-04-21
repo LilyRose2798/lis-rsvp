@@ -72,23 +72,22 @@ impl Model {
         BaseCode: base_code,
         IsRepeat: is_repeat,
       } => {
-        let key_msg = tea.KeyPressMsg { 
+        let key_str = tea.KeyPressMsg { 
           Text: text,
           Mod: mod,
           Code: code,
           ShiftedCode: shifted_code,
           BaseCode: base_code,
           IsRepeat: is_repeat,
-        }
-        let key_string = key_msg.String()
-        if self.keys.play.Keys().contains(key_string) {
+        }.String()
+        if self.keys.play.Keys().contains(key_str) {
           let playing = !self.playing
           let is_at_end = self.position + 1 >= self.start_idxs.length()
           let position = if playing && is_at_end { 0 } else { self.position }
           let cmd = if playing { Some(self.tick_next_word()) } else { None }
           (Model { playing, position, ..self }, cmd)
-        } else if self.keys.speed.Keys().contains(key_string) {
-          let speed_diff = match key_string {
+        } else if self.keys.speed.Keys().contains(key_str) {
+          let speed_diff = match key_str {
             "-" if self.speed > 50 => -50,
             "_" if self.speed > 5 => -5,
             "+" => 5,
@@ -97,24 +96,24 @@ impl Model {
           }
           let speed = self.speed + speed_diff
           (Model { speed, ..self }, None)
-        } else if self.keys.context.Keys().contains(key_string) {
-          let context_diff = match key_string {
+        } else if self.keys.context.Keys().contains(key_str) {
+          let context_diff = match key_str {
             "[" if self.context > 0 => -1,
             "]" => 1,
             _ => 0,
           }
           let context = self.context + context_diff
           (Model { context, ..self }, None)
-        } else if self.keys.step.Keys().contains(key_string) {
+        } else if self.keys.step.Keys().contains(key_str) {
           let playing = false
-          let position_diff = match key_string {
+          let position_diff = match key_str {
             "left" if self.position > 0 => -1,
             "right" if self.position + 1 < self.start_idxs.length() => 1,
             _ => 0,
           }
           let position = self.position + position_diff
           (Model { playing, position, ..self }, None)
-        } else if self.keys.quit.Keys().contains(key_string) {
+        } else if self.keys.quit.Keys().contains(key_str) {
           (self, Some(tea.Quit))
         } else {
           (self, None)
