@@ -71,10 +71,22 @@ impl Model {
         Model { width, height, ..self },
         None,
       ),
-      tea.KeyPressMsg { .. } => {
-        let key_msg: tea.KeyPressMsg = unwrap_panic(assert_type(msg).ok_or(
-          "Failed assert for tea.KeyPressMsg",
-        ))
+      tea.KeyPressMsg { 
+        Text: text,
+        Mod: mod,
+        Code: code,
+        ShiftedCode: shifted_code,
+        BaseCode: base_code,
+        IsRepeat: is_repeat,
+      } => {
+        let key_msg = tea.KeyPressMsg { 
+          Text: text,
+          Mod: mod,
+          Code: code,
+          ShiftedCode: shifted_code,
+          BaseCode: base_code,
+          IsRepeat: is_repeat,
+        }
         let key_string = key_msg.String()
         if self.keys.play.Keys().contains(key_string) {
           let playing = !self.playing
