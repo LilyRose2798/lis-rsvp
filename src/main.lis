@@ -260,7 +260,7 @@ fn main() {
       Ok((r, _)) if r < 32 => continue,
       Ok((r, _)) => r,
       Err(err) if err == io.EOF => break,
-      Err(_) => panic("Failed to read from stdio"),
+      Err(err) => panic(err),
     }
     let is_word_char = (r > 47 && r < 58) || (r > 64 && r < 91) ||
     (r > 96 && r < 123) ||
@@ -277,7 +277,7 @@ fn main() {
     }
     match b.WriteRune(r) {
       Ok(_) => (),
-      Err(_) => panic("Failed to read from stdio"),
+      Err(err) => panic(err),
     }
     cur_idx += 1
   }
@@ -319,8 +319,5 @@ fn main() {
     context: 0,
     position: 0,
   }
-  if let Err(err) = tea.NewProgram(model).Run() {
-    fmt.Println(err)
-    os.Exit(1)
-  }
+  let _ = unwrap_panic(tea.NewProgram(model).Run())
 }
