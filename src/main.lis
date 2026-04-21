@@ -210,6 +210,7 @@ impl Model {
     }
     let border_start = strings.Repeat("─", half_width)
     let border_end = strings.Repeat("─", self.width - half_width - 1)
+
     let text = border_start + "┬" + border_end + "\n" +
     strings.Repeat(" ", start_padding) +
     lipgloss.NewStyle().Faint(true).Render(start_ctx) +
@@ -224,7 +225,8 @@ impl Model {
     border_start +
     "┴" +
     border_end
-    let content = lipgloss
+
+    let body = lipgloss
       .NewStyle()
       .Height(
         self.height - lipgloss.Height(header) - lipgloss.Height(toast) -
@@ -233,16 +235,27 @@ impl Model {
       .AlignVertical(lipgloss.Center)
       .Render(text)
 
-    let mut v = tea.NewView(lipgloss.JoinVertical(
-      lipgloss.Top,
-      header,
-      content,
-      toast,
-      help,
-    ))
-    v.WindowTitle = "rsvp"
-    v.AltScreen = true
-    v
+    let content = lipgloss.JoinVertical(lipgloss.Top, header, body, toast, help)
+
+    tea.View { 
+      Content: content,
+      OnMouse: |_| || (),
+      Cursor: None,
+      BackgroundColor: None,
+      ForegroundColor: None,
+      WindowTitle: "rsvp",
+      ProgressBar: None,
+      AltScreen: true,
+      ReportFocus: false,
+      DisableBracketedPasteMode: false,
+      MouseMode: tea.MouseModeNone,
+      KeyboardEnhancements: tea.KeyboardEnhancements { 
+        ReportEventTypes: false,
+        ReportAlternateKeys: false,
+        ReportAllKeysAsEscapeCodes: false,
+        ReportAssociatedText: false,
+      },
+    }
   }
 }
 
